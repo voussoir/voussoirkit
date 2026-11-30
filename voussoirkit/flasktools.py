@@ -31,6 +31,25 @@ NOT_CACHED = sentinel.Sentinel('not cached', truthyness=False)
 SSE_LISTENERS = set()
 SSE_LISTENERS_LOCK = threading.Lock()
 
+class MyWSGIRequestHandler(werkzeug.serving.WSGIRequestHandler):
+    def handle_one_request(self):
+        self.request_start_time = time.perf_counter()
+        super().handle_one_request()
+
+    def log_request(self, code='-', size='-'):
+        duration = time.perf_counter() - self.request_start_time
+        log.info(
+            '%s "%s" %s %s %.03f',
+            self.address_string(),
+            self.requestline,
+            code,
+            size,
+            duration,
+        )
+
+    def log_error(self, format, *args):
+        log.warning('%s %s', self.address_string(), format % args)
+
 def cached_endpoint(max_age, etag_function=None, max_urls=1000):
     '''
     The cached_endpoint decorator can be used on slow endpoints that don't need
@@ -395,16 +414,3 @@ def sse_generator():
         log.debug('SSE listener has disconnected.')
         with SSE_LISTENERS_LOCK:
             SSE_LISTENERS.remove(this_queue)
-
-class MyWSGIRequestHandler(werkzeug.serving.WSGIRequestHandler):
-    def log_request(self, code='-', size='-'):
-        log.info(
-            '%s "%s" %s %s',
-            self.address_string(),
-            self.requestline,
-            code,
-            size,
-        )
-
-    def log_error(self, format, *args):
-        log.warning('%s %s', self.address_string(), format % args)
