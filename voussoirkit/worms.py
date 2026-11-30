@@ -375,6 +375,9 @@ class ConnectionManager:
             raise
 
     def close(self):
+        if self._read_leases:
+            raise TransactionActive('Cannot close while read connections are leased.')
+
         if self._write_owner:
             if self._write_owner is not threading.current_thread():
                 raise TransactionActive()
@@ -412,6 +415,7 @@ class ConnectionManager:
         self._release_write_lock()
 
     def connect(self, path):
+        self.close()
         self._memdb_random = RNG.getrandbits(32)
         self._all_connections = []
         self._write_connection = self._make_connection(path)
