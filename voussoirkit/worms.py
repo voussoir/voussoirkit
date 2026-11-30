@@ -131,7 +131,8 @@ class ConnectionManager:
         Block until this thread holds the write lock.
 
         If this thread already holds it, we raise TransactionActive rather than
-        deadlock. If this thread is leasing a read connection, we also raise
+        deadlock. We use a non-reentrant lock to force the caller to be mindful.
+        If this thread is leasing a read connection, we also raise
         TransactionActive, because its reads would stay on the read connection
         and not see its own writes.
 
