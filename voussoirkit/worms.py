@@ -620,101 +620,6 @@ class Database:
 
     # SQL CORE METHODS #############################################################################
 
-    def execute_read_all(self, query, bindings=None) -> list:
-        if bindings is None:
-            bindings = []
-
-        log.loud('%s %s', query, bindings)
-        with self._connectionmanager._read_cursor_context() as cur:
-            cur.execute(query, bindings)
-            return cur.fetchall()
-
-    def execute_read_one(self, query, bindings=None):
-        if bindings is None:
-            bindings = []
-
-        log.loud('%s %s', query, bindings)
-        with self._connectionmanager._read_cursor_context() as cur:
-            cur.execute(query, bindings)
-            return cur.fetchone()
-
-    def execute_write(self, query, bindings=None):
-        '''
-        Your query will be executed over the write connection. You must have a
-        transaction active before calling here or else NoTransaction is raised.
-        '''
-        if bindings is None:
-            bindings = []
-        log.loud('%s %s', query, bindings)
-        with self._connectionmanager._write_cursor_context() as cur:
-            cur.execute(query, bindings)
-            return (cur.lastrowid, cur.rowcount)
-
-    def execute_script(self, script) -> None:
-        '''
-        The problem with Python's default executescript is that it executes a
-        COMMIT before running your script. If I wanted a commit I'd write one!
-
-        Your script will be executed over the write connection. You must have a
-        transaction active before calling here or else NoTransaction is raised.
-        '''
-        with self._connectionmanager._write_cursor_context() as cur:
-            for statement in sqlhelpers.split_statements(script):
-                cur.execute(statement)
-
-    def select(self, query, bindings=None) -> list:
-        return self.execute_read_all(query, bindings)
-
-    def select_exists(self, query, bindings=None) -> bool:
-        '''
-        query should be a SELECT query, usually `SELECT 1 FROM table WHERE`.
-
-        Returns True if at least one row was found, False if no rows found.
-        '''
-        row = self.select_one(query, bindings)
-        return (row is not None)
-
-    def select_column(self, query, bindings=None) -> typing.Iterable:
-        '''
-        If your SELECT query only selects a single column, you can use this
-        function to get a generator of the individual values instead
-        of one-tuples.
-        '''
-        for row in self.select(query, bindings):
-            yield row[0]
-
-    def select_generator(self, query, bindings=None) -> typing.Iterable:
-        if self._connectionmanager._write_owner is threading.current_thread():
-            raise TransactionActive('Cannot start a select_generator from an open transaction.')
-
-        if bindings is None:
-            bindings = []
-
-        log.loud('%s %s', query, bindings)
-        with self._connectionmanager._read_cursor_context() as cur:
-            cur.execute(query, bindings)
-            yield from cur
-
-    def select_one(self, query, bindings=None, fallback=None):
-        '''
-        Select a single row, or fallback if no rows match your query.
-        '''
-        row = self.execute_read_one(query, bindings)
-        if row is None:
-            return fallback
-        return row
-
-    def select_one_value(self, query, bindings=None, fallback=None):
-        '''
-        Select a single column out of a single row, or fallback if no rows match
-        your query. The fallback can help you distinguish between rows that
-        don't exist and a null value.
-        '''
-        row = self.execute_read_one(query, bindings)
-        if row is None:
-            return fallback
-        return row[0]
-
     def assert_table_exists(self, table) -> None:
         exists = self.select_exists("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [table])
         if not exists:
@@ -742,6 +647,48 @@ class Database:
         with self._connectionmanager._read_connection_context() as source:
             with contextlib.closing(sqlite3.connect(destination)) as dest:
                 source.backup(dest)
+
+    def execute_read_all(self, query, bindings=None) -> list:
+        if bindings is None:
+            bindings = []
+
+        log.loud('%s %s', query, bindings)
+        with self._connectionmanager._read_cursor_context() as cur:
+            cur.execute(query, bindings)
+            return cur.fetchall()
+
+    def execute_read_one(self, query, bindings=None):
+        if bindings is None:
+            bindings = []
+
+        log.loud('%s %s', query, bindings)
+        with self._connectionmanager._read_cursor_context() as cur:
+            cur.execute(query, bindings)
+            return cur.fetchone()
+
+    def execute_script(self, script) -> None:
+        '''
+        The problem with Python's default executescript is that it executes a
+        COMMIT before running your script. If I wanted a commit I'd write one!
+
+        Your script will be executed over the write connection. You must have a
+        transaction active before calling here or else NoTransaction is raised.
+        '''
+        with self._connectionmanager._write_cursor_context() as cur:
+            for statement in sqlhelpers.split_statements(script):
+                cur.execute(statement)
+
+    def execute_write(self, query, bindings=None):
+        '''
+        Your query will be executed over the write connection. You must have a
+        transaction active before calling here or else NoTransaction is raised.
+        '''
+        if bindings is None:
+            bindings = []
+        log.loud('%s %s', query, bindings)
+        with self._connectionmanager._write_cursor_context() as cur:
+            cur.execute(query, bindings)
+            return (cur.lastrowid, cur.rowcount)
 
     def explain(self, query, bindings=None) -> str:
         exp = self.select('EXPLAIN QUERY PLAN ' + query, bindings)
@@ -807,6 +754,64 @@ class Database:
             with self._connectionmanager._write_cursor_context() as cur:
                 cur.execute(f'PRAGMA {key} = {value}')
                 return cur.fetchall()
+
+    def select(self, query, bindings=None) -> list:
+        return self.execute_read_all(query, bindings)
+
+    def select_exists(self, query, bindings=None) -> bool:
+        '''
+        query should be a SELECT query, usually `SELECT 1 FROM table WHERE`.
+
+        Returns True if at least one row was found, False if no rows found.
+        '''
+        row = self.select_one(query, bindings)
+        return (row is not None)
+
+    def select_column(self, query, bindings=None) -> list:
+        '''
+        If your SELECT query only selects a single column, you can use this
+        function to get a generator of the individual values instead
+        of one-tuples.
+        '''
+        rows = self.select(query, bindings)
+        values = [row[0] for row in rows]
+        return values
+
+    def select_generator(self, query, bindings=None) -> typing.Iterable:
+        '''
+        Make sure to fully exhaust the generator, or else call `.close()` so
+        that the cursor is not held forever.
+        '''
+        if self._connectionmanager._write_owner is threading.current_thread():
+            raise TransactionActive('Cannot start a select_generator from an open transaction.')
+
+        if bindings is None:
+            bindings = []
+
+        log.loud('%s %s', query, bindings)
+        with self._connectionmanager._read_cursor_context() as cur:
+            cur.execute(query, bindings)
+            yield from cur
+
+    def select_one(self, query, bindings=None, fallback=None):
+        '''
+        Select a single row, or fallback if no rows match your query.
+        '''
+        row = self.execute_read_one(query, bindings)
+        if row is None:
+            return fallback
+        return row
+
+    def select_one_value(self, query, bindings=None, fallback=None):
+        '''
+        Select a single column out of a single row, or fallback if no rows match
+        your query. The fallback can help you distinguish between rows that
+        don't exist and a null value.
+        '''
+        row = self.execute_read_one(query, bindings)
+        if row is None:
+            return fallback
+        return row[0]
 
     # ORM METHODS ##################################################################################
 
