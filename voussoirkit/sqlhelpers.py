@@ -201,6 +201,7 @@ def executescript(conn, script):
     cur = conn.cursor()
     for statement in statements:
         cur.execute(statement)
+    cur.close()
 
 def foreign_key_check(connection):
     violations = connection.execute('PRAGMA foreign_key_check').fetchall()
