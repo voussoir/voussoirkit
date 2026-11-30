@@ -198,13 +198,13 @@ class ConnectionManager:
             path = path.absolute_path
 
         if path == ':memory:':
-            connection = sqlite3.connect(f'file:{self._memdb_random}?mode=memory&cache=shared', uri=True, check_same_thread=False)
+            connection = sqlite3.connect(f'file:{self._memdb_random}?mode=memory&cache=shared', uri=True, check_same_thread=False, autocommit=True)
             connection.row_factory = sqlite3.Row
         else:
             log.debug('Connecting to sqlite file "%s".', path)
             mode = '?mode=ro' if read_only else ''
             path_uri = pathlib.Path(path).absolute().as_uri()
-            connection = sqlite3.connect(f'{path_uri}{mode}', uri=True, check_same_thread=False)
+            connection = sqlite3.connect(f'{path_uri}{mode}', uri=True, check_same_thread=False, autocommit=True)
             connection.row_factory = sqlite3.Row
 
         if read_only:
@@ -297,7 +297,7 @@ class ConnectionManager:
         it, so that a write attempted outside of a transaction raises
         NoTransaction instead of silently autocommitting.
         '''
-        self.assert_transaction_owner()
+        self.assert_write_lock_owner()
         cur = self._write_connection.cursor()
         try:
             yield cur
@@ -327,8 +327,9 @@ class ConnectionManager:
         a transaction, this does nothing extra and your statement runs inside
         that transaction. Otherwise we wait for the lock, and release it after.
 
-        Do not run INSERT / UPDATE / DELETE in here. Python's sqlite3 would
-        implicitly BEGIN a transaction for them, and we'd roll it back on exit.
+        Do not run INSERT / UPDATE / DELETE in here without holding an explicit
+        transaction. Python's sqlite3 would implicitly commit which is highly
+        discouraged here.
         '''
         if self._write_owner is threading.current_thread():
             yield
@@ -341,7 +342,7 @@ class ConnectionManager:
             try:
                 if self._write_connection_in_transaction():
                     log.error('A transaction was left open under the write lock, rolling back.')
-                    self._write_connection.rollback()
+                    self._write_connection.execute('ROLLBACK')
             finally:
                 self._release_write_lock()
 
@@ -349,11 +350,12 @@ class ConnectionManager:
         if self.has_transaction():
             raise TransactionActive()
 
-    def assert_transaction_active(self) -> None:
+    def assert_transaction_owner(self) -> None:
+        self.assert_write_lock_owner()
         if not self.has_transaction():
             raise NoTransaction()
 
-    def assert_transaction_owner(self) -> None:
+    def assert_write_lock_owner(self) -> None:
         if self._write_owner is not threading.current_thread():
             raise NoTransaction()
 
@@ -395,7 +397,7 @@ class ConnectionManager:
 
         try:
             self._do_on_commit_queue()
-            self._write_connection.commit()
+            self._write_connection.execute('COMMIT')
         except BaseException as exc:
             log.debug(f'Commit failed: {exc!r}.')
             try:
@@ -464,7 +466,10 @@ class ConnectionManager:
 
         If no savepoint is provided then rollback the entire transaction.
         '''
-        self.assert_transaction_owner()
+        # We use assert_write_lock_owner here instead of assert_transaction_owner
+        # because the transaction may have already ended as part of some other
+        # crash.
+        self.assert_write_lock_owner()
 
         if savepoint is not None and savepoint not in self.savepoints:
             log.warning('Tried to restore nonexistent savepoint %s.', savepoint)
@@ -573,9 +578,6 @@ class Database:
     def assert_no_transaction(self) -> None:
         self._connectionmanager.assert_no_transaction()
 
-    def assert_transaction_active(self) -> None:
-        self._connectionmanager.assert_transaction_active()
-
     def assert_transaction_owner(self) -> None:
         self._connectionmanager.assert_transaction_owner()
 
@@ -675,6 +677,7 @@ class Database:
         Your script will be executed over the write connection. You must have a
         transaction active before calling here or else NoTransaction is raised.
         '''
+        self.assert_transaction_owner()
         with self._connectionmanager._write_cursor_context() as cur:
             for statement in sqlhelpers.split_statements(script):
                 cur.execute(statement)
@@ -684,6 +687,7 @@ class Database:
         Your query will be executed over the write connection. You must have a
         transaction active before calling here or else NoTransaction is raised.
         '''
+        self.assert_transaction_owner()
         if bindings is None:
             bindings = []
         log.loud('%s %s', query, bindings)
