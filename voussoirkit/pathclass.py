@@ -6,6 +6,7 @@ import typing
 
 _glob = glob
 
+from voussoirkit import stringtools
 from voussoirkit import winglob
 
 if os.name == 'nt':
@@ -822,6 +823,27 @@ def normalize_sep(path) -> str:
     # them to forward slash.
 
     return path
+
+def remove_badchars(filepath, *, badchars, allowed='') -> str:
+    '''
+    Remove the bad characters seen in badchars, except those which you
+    explicitly permit.
+
+    'file*name' -> 'filename'
+    ('D:\\file*name', allowed=':\\') -> 'D:\\filename'
+    '''
+    badchars = stringtools.remove_characters(badchars, allowed)
+    filepath = stringtools.remove_characters(filepath, badchars)
+
+    # Note: This is temporarily disabled until I can improve
+    # remove_control_characters. I want to avoid abusive / totally bogus names
+    # without breaking legitimate uses of control characters such as
+    # left-to-right marks which may appear in e.g. Arabic filenames.
+    # filepath = stringtools.remove_control_characters(filepath)
+
+    filepath = filepath.replace('/', os.sep)
+    filepath = filepath.replace('\\', os.sep)
+    return filepath
 
 def system_root():
     return Path(os.sep)
