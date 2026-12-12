@@ -6,13 +6,13 @@ except ImportError:
 import io
 import os
 import re
-import shlex
 import sys
 import textwrap
 
 from voussoirkit import dotdict
 from voussoirkit import niceprints
 from voussoirkit import pipeable
+from voussoirkit import shlex
 from voussoirkit import subproctools
 from voussoirkit import vlogging
 
@@ -382,7 +382,7 @@ def make_helptext(
         if isinstance(args, dict):
             args = args['args']
         if isinstance(args, str):
-            args = shlex.split(args, posix=os.name != 'nt')
+            args = shlex.split(args)
         example_invocation = [invoke_name]
         parser.error = dear_argparse_please_dont_call_sys_exit_im_trying_to_work_here
 
