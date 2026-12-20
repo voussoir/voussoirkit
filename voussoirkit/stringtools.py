@@ -1,3 +1,5 @@
+import colorama
+import difflib
 import re
 import typing
 import unicodedata
@@ -15,6 +17,43 @@ def collapse_whitespace(text) -> str:
     '''
     text = re.sub(r'\s+', ' ', text.strip())
     return text
+
+def colorize_diff(diff):
+    lines = []
+    for (index, line) in enumerate(diff.splitlines(keepends=True)):
+        # The --- and +++ file headers are only ever the first two lines. Don't
+        # look for them anywhere else, because a removed "-->" line is "--->".
+        if index < 2 and line.startswith(('---', '+++')):
+            color = colorama.Style.BRIGHT
+        elif line.startswith('@@'):
+            color = colorama.Fore.CYAN
+        elif line.startswith('-'):
+            color = colorama.Fore.RED
+        elif line.startswith('+'):
+            color = colorama.Fore.GREEN
+        else:
+            lines.append(line)
+            continue
+        # Reset before the line break, so the color doesn't spill over.
+        text = line.rstrip('\n')
+        lines.append(color + text + colorama.Style.RESET_ALL + line[len(text):])
+    return ''.join(lines)
+
+def diff_text(old, new, *, filename='', fromname='from', toname='to', colorize=False):
+    lines = difflib.unified_diff(
+        old.splitlines(keepends=True),
+        new.splitlines(keepends=True),
+        fromfile='/'.join(x for x in [fromname, filename] if x),
+        tofile='/'.join(x for x in [toname, filename] if x),
+        n=3,
+    )
+    diff = ''.join(
+        line if line.endswith('\n') else line + '\n\\ No newline at end of file\n'
+        for line in lines
+    )
+    if colorize:
+        diff = colorize_diff(diff)
+    return diff
 
 def comma_space_split(text) -> list:
     '''
